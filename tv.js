@@ -7,6 +7,7 @@ const joueur = () => ({ conn: null, jeton: null, vu: 0, clavier: false, ordi: nu
   x: 0, y: 0, a: false, an: 0, pn: 0, tA: 0, tP: 0 });
 const J = [joueur(), joueur()];
 // Phases : salon, plateau, annonce (duel imminent), compte, combat, fin (du duel), victoire (de la partie)
+const VERSION = new URL(document.currentScript.src).search; // « ?v=… », inscrit par outils/version.js
 let mode = 'partie', phase = 'salon', compte = 0, combat = null, partie = null, message = '', pause = false;
 let sel = null, glisse = null, pense = 0;
 let prochain = null; // camp qui commencera la prochaine partie (null : première partie entre ces joueurs)
@@ -52,8 +53,8 @@ async function afficherQR() {
     // Un cellulaire ne peut pas ouvrir « localhost » : on prend l'adresse réseau de l'ordinateur
     try { const [ip] = await (await fetch('adresse.json')).json(); if (ip) base = `http://${ip}:${location.port}/`; } catch { }
   }
-  const url = base + 'manette.html#' + code;
-  $('#adresse').textContent = url;
+  $('#adresse').textContent = base + 'manette.html#' + code;
+  const url = `${base}manette.html${VERSION}#${code}`; // le code QR impose au cellulaire la même version que la TV
   if (typeof qrcode === 'undefined') { $('#qr').textContent = 'Ouvrez l\'adresse ci-dessous'; return; }
   const q = qrcode(0, 'M');
   q.addData(url); q.make();
