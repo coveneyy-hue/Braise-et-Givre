@@ -2,7 +2,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
 const PORT = Number(process.env.PORT) || 8123;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript' };
-const FICHIERS = ['index.html', 'manette.html', 'jeu.js', 'plateau.js', 'dessin.js', 'tv.js', 'manette.js'];
+const FICHIERS = ['index.html', 'manette.html', 'jeu.js', 'plateau.js', 'dessin.js', 'audio.js', 'reglages.js', 'journal.js', 'tv.js', 'manette.js'];
 const adresses = () => Object.values(os.networkInterfaces()).flat()
   .filter(a => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254'))
   .map(a => a.address).sort((a, b) => b.startsWith('192.168.') - a.startsWith('192.168.'));

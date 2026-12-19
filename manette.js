@@ -41,12 +41,17 @@ function connecter() {
   });
 }
 
+const panneau = Reglages.creer(m => envoyer(m));
+$('#btReglages').onclick = () => panneau.ouvrir();
+
 function recevoir(m) {
   if (m.t === 'vibre' && navigator.vibrate) navigator.vibrate(m.d);
   if (m.t === 'recharge') recharge(m.d);
   if (m.t !== 'etat') return;
   const avant = etat && etat.phase;
   etat = m; introuvable = 0;
+  Jeu.appliquer(m.reglages); panneau.maj(m.volumes);
+  if (m.phase !== 'salon') panneau.fermer();
   document.body.dataset.camp = m.camp;
   if (m.phase === 'salon') {
     relacher(); ecran('choix');
@@ -98,7 +103,7 @@ function afficherEchiquier() {
   const f = sel !== null && p.cases[sel], piece = f && Jeu.PIECES[f.type];
   $('#tour').textContent = etat.phase === 'victoire' ? etat.message : etat.phase === 'annonce' ? 'Duel ! Regardez la TV'
     : moi ? 'À vous de jouer' : 'Tour de l\'adversaire';
-  $('#detail').textContent = f ? `${piece.nom}, ${Math.ceil(f.pv)} / ${piece.pv} points de vie. ${piece.desc}`
+  $('#detail').textContent = f ? `${piece.nom}, ${Math.ceil(f.pv)} / ${Math.round(f.max)} points de vie. ${piece.desc}${f.type === 'roi' ? ` S'il attaque, il se bat sans le bonus de ses alliés (${piece.pv} au maximum).` : ''}`
     : !moi ? '' : Plateau.niveau(p.n) ? 'Crépuscule : quittez les cases roses !' : 'Touchez une pièce, puis sa destination.';
   $('#abandon').hidden = etat.phase !== 'plateau';
   const paysage = innerWidth > innerHeight, d = devicePixelRatio || 1;

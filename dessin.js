@@ -101,7 +101,7 @@ const Dessin = (() => {
     for (const { f, x, y } of pieces) {
       g.save(); g.translate(x + s / 2, y + s * 0.9); g.scale(s / 165, s / 165);
       figure(g, f.type, f.i, t); g.restore();
-      const part = f.pv / Plateau.max(f.type);
+      const part = f.pv / f.max;
       if (part < 0.995) {
         g.fillStyle = ENCRE; g.fillRect(x + s * 0.12, y + s * 0.9, s * 0.76, s * 0.09);
         g.fillStyle = part > 0.5 ? '#8fe388' : part > 0.25 ? '#ffd24c' : '#ff5c5c';

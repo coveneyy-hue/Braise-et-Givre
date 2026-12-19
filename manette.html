@@ -38,6 +38,7 @@ button { font-family: inherit; font-size: 18px; font-weight: bold; color: inheri
 #pieces small { display: block; font-size: 14px; font-weight: normal; margin-top: 4px; }
 #pieces button.choisi, #modes button.choisi { border-color: var(--c); background: #3b3050; }
 #pret { background: var(--c); color: #17111f; border-color: var(--c); font-size: 22px; }
+#btReglages { font-size: 16px; min-height: 44px; padding: 8px; }
 #pret.oui { background: transparent; color: var(--c); }
 button[hidden] { display: none; }
 #manette { padding: 0; touch-action: none; }
@@ -62,6 +63,7 @@ button[hidden] { display: none; }
   <div id="modes"><button data-mode="partie">Partie complète</button><button data-mode="duel">Duel rapide</button></div>
   <div id="pieces"></div>
   <button id="pret">Je suis prêt</button>
+  <button id="btReglages">Réglages : dégâts, vie, volume</button>
   <button id="solo">Jouer contre l'ordinateur</button>
 </div>
 <div id="jeu" class="ecran">
@@ -76,6 +78,7 @@ button[hidden] { display: none; }
 <script src="jeu.js"></script>
 <script src="plateau.js"></script>
 <script src="dessin.js"></script>
+<script src="reglages.js"></script>
 <script src="manette.js"></script>
 </body>
 </html>

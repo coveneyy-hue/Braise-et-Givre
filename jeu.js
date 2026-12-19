@@ -14,8 +14,8 @@ const Jeu = (() => {
     },
     cavalier: {
       nom: 'Cavalier', pouvoir: 'bond', pouvoirNom: 'Bond', desc: 'Bondit et frappe le sol.',
-      pv: 130, vitesse: 365, rayon: 36,
-      degats: 16, portee: 96, arc: 0.9, prep: 0.2, recharge: 0.65, recul: 480,
+      pv: 140, vitesse: 365, rayon: 36,
+      degats: 14, portee: 96, arc: 0.9, prep: 0.2, recharge: 0.65, recul: 480,
       pouvoirRecharge: 3.2, bond: 390, bondDuree: 0.5, choc: 20, chocRayon: 120,
     },
     fou: {
@@ -26,34 +26,63 @@ const Jeu = (() => {
     },
     tour: {
       nom: 'Tour', pouvoir: 'rempart', pouvoirNom: 'Rempart', desc: 'Lente et lourde. Son rempart bloque tout.',
-      pv: 160, vitesse: 285, rayon: 42,
-      degats: 21, portee: 112, arc: 1.15, prep: 0.28, recharge: 0.95, recul: 620,
+      pv: 175, vitesse: 285, rayon: 42,
+      degats: 19, portee: 112, arc: 1.15, prep: 0.28, recharge: 0.95, recul: 620,
       pouvoirRecharge: 4.5, rempart: 1.1,
     },
     reine: {
       nom: 'Reine', pouvoir: 'eclipse', pouvoirNom: 'Éclipse', desc: 'Rapide, tire de loin. Se téléporte en laissant une bombe.',
-      pv: 102, vitesse: 370, rayon: 34,
-      degats: 8, tir: 720, tirRayon: 15, prep: 0.12, recharge: 0.62, recul: 260,
+      pv: 85, vitesse: 370, rayon: 34,
+      degats: 9, tir: 720, tirRayon: 15, prep: 0.12, recharge: 0.54, recul: 260,
       pouvoirRecharge: 3.6, eclipse: 330, bombe: 17, bombeRayon: 140, bombeDelai: 0.4,
     },
     roi: {
       nom: 'Roi', pouvoir: 'onde', pouvoirNom: 'Onde', desc: 'Très résistant. Son onde de choc repousse tout.',
-      pv: 140, vitesse: 320, rayon: 40,
+      pv: 140, parAllie: 4, vitesse: 320, // parAllie : vie en plus par allié encore sur l'échiquier
+      rayon: 40,
       degats: 14, portee: 108, arc: 1.1, prep: 0.18, recharge: 0.7, recul: 520,
       pouvoirRecharge: 4.2, onde: 13, ondeRayon: 235, ondeDelai: 0.25, ondeRecul: 1000,
     },
   };
 
+  // Valeurs que les joueurs peuvent régler : [clé, nom, minimum, maximum, pas]
+  const VIE = ['pv', 'Vie', 10, 400, 5], ATTAQUE = ['degats', 'Attaque', 1, 60, 1], CADENCE = ['recharge', 'Délai (s)', 0.3, 2, 0.05];
+  const CHAMPS = {
+    pion: [ATTAQUE, VIE, CADENCE],
+    cavalier: [ATTAQUE, ['choc', 'Bond', 1, 60, 1], VIE, CADENCE],
+    fou: [ATTAQUE, ['croixDegats', 'Croix', 1, 60, 1], VIE, CADENCE],
+    tour: [ATTAQUE, VIE, CADENCE],
+    reine: [ATTAQUE, ['bombe', 'Bombe', 1, 60, 1], VIE, CADENCE],
+    roi: [ATTAQUE, ['onde', 'Onde', 1, 60, 1], VIE, ['parAllie', 'Vie par allié', 0, 20, 1], CADENCE],
+  };
+  const ORIGINE = JSON.parse(JSON.stringify(PIECES));
+  function regler(type, cle, v) {
+    const c = Object.hasOwn(CHAMPS, type) && CHAMPS[type].find(x => x[0] === cle);
+    if (!c || !Number.isFinite(v)) return false;
+    PIECES[type][cle] = Math.round(borne(v, c[2], c[3]) * 100) / 100;
+    return true;
+  }
+  // Seulement ce qui diffère des valeurs d'origine : { reine: { degats: 12 } }
+  function reglages() {
+    const r = {};
+    for (const t in CHAMPS) for (const [cle] of CHAMPS[t]) if (PIECES[t][cle] !== ORIGINE[t][cle]) (r[t] = r[t] || {})[cle] = PIECES[t][cle];
+    return r;
+  }
+  function appliquer(r) {
+    for (const t in CHAMPS) for (const [cle] of CHAMPS[t]) PIECES[t][cle] = ORIGINE[t][cle];
+    for (const t in r || {}) for (const cle in r[t]) regler(t, cle, r[t][cle]);
+  }
+
   const borne = (v, a, b) => Math.max(a, Math.min(b, v));
 
-  function combattant(type, x, dx, pv) {
-    return { type, x, y: H / 2, dx, dy: 0, pv: pv || PIECES[type].pv, cdA: 0, cdP: 0, prep: 0,
+  function combattant(type, x, dx, pv, max) {
+    return { type, x, y: H / 2, dx, dy: 0, pv: pv || PIECES[type].pv, max: max || PIECES[type].pv, cdA: 0, cdP: 0, prep: 0,
       etourdi: 0, garde: 0, rempart: 0, charge: 0, saut: null, kx: 0, ky: 0, marche: 0 };
   }
 
   // pvA et pvB : points de vie de départ (les blessures restent d'un duel à l'autre)
-  function creer(a, b, pvA, pvB) {
-    return { t: 0, j: [combattant(a, 300, 1, pvA), combattant(b, L - 300, -1, pvB)],
+  function creer(a, b, pvA, pvB, maxA, maxB) {
+    return { t: 0, j: [combattant(a, 300, 1, pvA, maxA), combattant(b, L - 300, -1, pvB, maxB)],
       tirs: [], bombes: [], evts: [], fini: false, gagnant: null };
   }
 
@@ -334,6 +363,6 @@ const Jeu = (() => {
     };
   }
 
-  return { L, H, MARGE, PAS, PILIERS, MORT_SUBITE, PIECES, creer, avancer, zone, creerOrdi, borne };
+  return { L, H, MARGE, PAS, PILIERS, MORT_SUBITE, PIECES, CHAMPS, ORIGINE, regler, reglages, appliquer, creer, avancer, zone, creerOrdi, borne };
 })();
 if (typeof module !== 'undefined') module.exports = Jeu;

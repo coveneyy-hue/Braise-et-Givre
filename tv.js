@@ -9,6 +9,7 @@ const J = [joueur(), joueur()];
 // Phases : salon, plateau, annonce (duel imminent), compte, combat, fin (du duel), victoire (de la partie)
 let mode = 'partie', phase = 'salon', compte = 0, combat = null, partie = null, message = '', pause = false;
 let sel = null, glisse = null, pense = 0;
+let prochain = null; // camp qui commencera la prochaine partie (null : première partie entre ces joueurs)
 const occupe = j => !!(j.jeton || j.clavier || j.ordi);
 const perdu = j => !!j.jeton && !j.conn;
 
@@ -22,6 +23,7 @@ function etat() {
   J.forEach((j, i) => {
     const o = J[1 - i];
     envoyer(j, { t: 'etat', phase, mode, camp: i, piece: combat ? combat.j[i].type : j.piece, pret: j.pret, message, partie,
+      reglages: Jeu.reglages(), volumes: Son.volumes,
       adversaire: o.ordi ? 'ordi' : occupe(o) && !(phase === 'salon' && perdu(o)) ? 'humain' : 'aucun', scores: J.map(x => x.score) });
   });
   afficherSalon();
@@ -69,6 +71,7 @@ function recevoir(conn, m) {
       || (phase === 'salon' && J.find(x => x.ordi));
     if (!j) return conn.send({ t: 'plein' });
     if (j.ordi) Object.assign(j, joueur());
+    if (!j.jeton) prochain = null; // nouveau joueur : on repart d'une première partie
     Object.assign(j, { jeton: m.jeton, conn, vu: performance.now(), x: 0, y: 0, a: false });
     return etat();
   }
@@ -81,7 +84,9 @@ function recevoir(conn, m) {
     // Des compteurs plutôt que des états : un appui très bref n'est jamais perdu
     if (m.an !== j.an) { j.an = m.an; j.tA = 0.15; }
     if (m.pn !== j.pn) { j.pn = m.pn; j.tP = 0.15; }
+  } else if (m.t === 'volume') { regler(m); etat();
   } else if (phase === 'salon') {
+    regler(m);
     if (m.t === 'choix' && Object.keys(Jeu.PIECES).includes(m.piece) && !j.pret) j.piece = m.piece;
     if (m.t === 'mode') changerMode(m.mode);
     if (m.t === 'pret') j.pret = !j.pret;
@@ -90,7 +95,7 @@ function recevoir(conn, m) {
   } else if (m.t === 'abandon' && partie && !partie.fini) {
     partie.fini = true; partie.gagnant = 1 - i; combat = null; finPartie();
   } else if (phase === 'plateau' && partie.tour === i && !pause) {
-    if (m.t === 'sel') sel = caseValide(m.de) && Plateau.coups(partie, m.de).length ? m.de : null;
+    if (m.t === 'sel') { sel = caseValide(m.de) && Plateau.coups(partie, m.de).length ? m.de : null; if (sel !== null) Son.effet('choisir'); }
     if (m.t === 'coup' && caseValide(m.de) && caseValide(m.a)) jouerCoup(m.de, m.a);
   }
 }
@@ -99,10 +104,23 @@ const pieceAuHasard = () => Object.keys(Jeu.PIECES)[Math.random() * 6 | 0];
 function ajouterOrdi(j) {
   if (occupe(j) && !perdu(j)) return;
   Object.assign(j, joueur(), { ordi: Jeu.creerOrdi(ADRESSE_ORDI), pret: true, piece: pieceAuHasard() });
+  prochain = null;
 }
+// Réglages venus du panneau de la TV ou d'un cellulaire, gardés d'une fois à l'autre sur cette TV
+function regler(m) {
+  if (m.t === 'reglage') Jeu.regler(m.type, m.cle, m.v);
+  else if (m.t === 'reglageRAZ') Jeu.appliquer({});
+  else if (m.t === 'volume' && ['musique', 'effets'].includes(m.cle)) Son.regler({ [m.cle]: m.v });
+  else return;
+  localStorage.reglages = JSON.stringify({ pieces: Jeu.reglages(), volumes: Son.volumes });
+}
+try {
+  const r = JSON.parse(localStorage.reglages || '{}');
+  Jeu.appliquer(r.pieces); Son.regler(r.volumes);
+} catch { localStorage.removeItem('reglages'); }
 function changerMode(m) {
   if (!['partie', 'duel'].includes(m) || m === mode) return;
-  mode = m; message = '';
+  mode = m; message = ''; prochain = null;
   J.forEach(j => { j.score = 0; j.pret = !!j.ordi; });
 }
 
@@ -114,7 +132,7 @@ function sauver() {
 function restaurer() {
   try {
     const s = JSON.parse(sessionStorage.partie || 'null');
-    if (!s) return;
+    if (!s || !s.partie.cases.some(f => f && f.max)) return;
     partie = s.partie; phase = 'plateau';
     J.forEach((j, i) => Object.assign(j, s.j[i], { pret: true, ordi: s.j[i].ordi ? Jeu.creerOrdi(ADRESSE_ORDI) : null }));
   } catch { sessionStorage.removeItem('partie'); }
@@ -124,37 +142,51 @@ function restaurer() {
 function verifierDepart() {
   if (phase !== 'salon' || !J.every(j => occupe(j) && !perdu(j) && j.pret)) return;
   effets.length = 0; message = '';
-  if (mode === 'partie') { partie = Plateau.creer(); phase = 'plateau'; preparerTour(); }
+  if (mode === 'partie') {
+    if (prochain === null) { // première partie : l'autre camp que la dernière fois
+      prochain = localStorage.premier === '0' ? 1 : 0;
+      localStorage.premier = prochain;
+    }
+    partie = Plateau.creer(prochain); phase = 'plateau'; preparerTour();
+  }
   else lancerDuel(J[0].piece, J[1].piece);
   etat();
 }
-function lancerDuel(a, b, pvA, pvB) {
-  combat = Jeu.creer(a, b, pvA, pvB);
-  effets.length = 0; phase = 'compte'; compte = 3;
+function lancerDuel(a, b, pvA, pvB, maxA, maxB) {
+  combat = Jeu.creer(a, b, pvA, pvB, maxA, maxB);
+  const d = partie && partie.dernier;
+  Journal.commencer(combat, { mode, attaquant: d ? partie.cases[d.de].i : null, tour: partie ? partie.n : null, joueurs: J.map(j => j.ordi ? 'ordi' : 'humain') });
+  effets.length = 0; phase = 'compte'; compte = 3; Son.presse = false; Son.effet('decompte');
 }
+const reines = () => partie.cases.filter(f => f && f.type === 'reine').length;
 function preparerTour() { sel = null; pense = 1.1 + Math.random() * 0.6; }
 function jouerCoup(de, a) {
+  const nuit = Plateau.niveau(partie.n), dames = reines();
   const r = Plateau.jouer(partie, de, a);
   if (!r) return;
   preparerTour();
-  if (r.duel) { phase = 'annonce'; compte = 1.8; son.jouer(200, 500, 0.5, 'sawtooth', 0.12); etat(); return; }
+  if (r.duel) { phase = 'annonce'; compte = 1.8; Son.effet('duel'); etat(); return; }
   glisse = { de, a, q: 0 };
-  son.jouer(320, 240, 0.12);
+  Son.effet(reines() > dames ? 'promotion' : 'poser');
+  if (Plateau.niveau(partie.n) > nuit) Son.effet('crepuscule');
   partie.fini ? finPartie() : etat();
 }
 function finDuel() {
   if (mode === 'duel') return retourSalon();
+  const nuit = Plateau.niveau(partie.n);
   Plateau.resoudre(partie, combat.j.map(f => f.pv));
+  if (Plateau.niveau(partie.n) > nuit) Son.effet('crepuscule');
   combat = null; effets.length = 0; phase = 'plateau'; message = ''; glisse = null;
   preparerTour();
   partie.fini ? finPartie() : etat();
 }
 function finPartie() {
   const v = partie.gagnant;
+  prochain = v === null ? 1 - partie.premier : 1 - v; // le perdant commencera la prochaine
   if (v !== null) J[v].score++;
   message = v === null ? 'Égalité !' : CAMPS[v] + ' gagne la partie !';
   phase = 'victoire'; compte = 7; sel = null;
-  son.jouer(260, 1040, 1.2, 'triangle', 0.3);
+  Son.effet('victoire');
   etat();
 }
 function retourSalon() {
@@ -175,15 +207,26 @@ function afficherSalon() {
     s.querySelector('.statut').textContent = (!la ? 'En attente' : perdu(j) ? 'Déconnecté' : j.ordi ? 'Ordinateur' : j.pret ? 'Prêt !' : duel ? 'Choisit sa pièce…' : 'Se prépare…')
       + (j.score ? ` · ${j.score} victoire${j.score > 1 ? 's' : ''}` : '');
   });
-  $('#info').textContent = message || 'Au clavier : C pour jouer, O pour ajouter l\'ordinateur, M pour changer de mode, P pour le plein écran';
+  $('#info').textContent = [message, mode === 'partie' && prochain !== null ? `${CAMPS[prochain]} commencera la prochaine partie.` : ''].filter(Boolean).join(' ')
+    || 'Au clavier : C pour jouer, O pour ajouter l\'ordinateur, M pour changer de mode, P pour le plein écran';
+  panneau.maj(Son.volumes);
 }
+
+const panneau = Reglages.creer(m => { if (phase === 'salon' || m.t === 'volume') { regler(m); etat(); } });
+const journal = Journal.creer(m => { if (phase === 'salon') { regler(m); etat(); } });
+$('#btJournal').onclick = () => { Son.ouvrir(); journal.ouvrir(); };
+$('#btReglages').onclick = () => { Son.ouvrir(); panneau.ouvrir(); };
 
 // ---------- Clavier et souris (pour essayer sans cellulaire) ----------
 const TOUCHES = [['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyF', 'KeyG'], ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyK', 'KeyL']];
 const bas = new Set();
 addEventListener('keydown', e => {
   if (e.repeat) return;
-  son.ouvrir(); bas.add(e.code);
+  Son.ouvrir(); bas.add(e.code);
+  if (panneau.ouvert) { if (e.code === 'Escape' || e.code === 'KeyR') panneau.fermer(); return; }
+  if (journal.ouvert) { if (e.code === 'Escape' || e.code === 'KeyJ') journal.fermer(); return; }
+  if (e.code === 'KeyJ' && phase === 'salon') return journal.ouvrir();
+  if (e.code === 'KeyR' && phase === 'salon') return panneau.ouvrir();
   if (e.code === 'KeyP') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   if (e.code === 'Escape' && phase !== 'salon' && !document.fullscreenElement) { message = ''; return retourSalon(); }
   if (phase === 'salon' && ['KeyC', 'KeyO', 'KeyM'].includes(e.code)) {
@@ -208,14 +251,14 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => bas.delete(e.code));
 addEventListener('blur', () => bas.clear());
 addEventListener('pointerdown', e => {
-  son.ouvrir();
-  if (phase !== 'plateau' || pause || !J[partie.tour].clavier) return;
+  Son.ouvrir();
+  if (panneau.ouvert || journal.ouvert || phase !== 'plateau' || pause || !J[partie.tour].clavier) return;
   const d = toile.width / innerWidth;
   const x = (e.clientX * d - (toile.width - Jeu.L * ech) / 2) / ech, y = (e.clientY * d - (toile.height - Jeu.H * ech) / 2) / ech;
   const c = Math.floor((x - PX) / CASE), r = Math.floor((y - PY) / CASE), n = r * 8 + c;
   if (c < 0 || c > 7 || r < 0 || r > 7) return;
   if (sel !== null && Plateau.coups(partie, sel).includes(n)) jouerCoup(sel, n);
-  else sel = Plateau.coups(partie, n).length ? n : null;
+  else { sel = Plateau.coups(partie, n).length ? n : null; if (sel !== null) Son.effet('choisir'); }
 });
 
 function entree(j, i) {
@@ -228,21 +271,6 @@ function entree(j, i) {
   return { x: j.x, y: j.y, attaque: j.a || j.tA > 0, pouvoir: j.tP > 0 };
 }
 
-// ---------- Sons, fabriqués sur place ----------
-const son = {
-  ctx: null,
-  ouvrir() { try { this.ctx = this.ctx || new AudioContext(); this.ctx.resume(); } catch { } },
-  jouer(f0, f1, duree, type = 'triangle', vol = 0.2) {
-    const c = this.ctx;
-    if (!c || c.state !== 'running') return;
-    const o = c.createOscillator(), v = c.createGain(), t = c.currentTime;
-    o.type = type;
-    o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + duree);
-    v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(0.001, t + duree);
-    o.connect(v).connect(c.destination); o.start(); o.stop(t + duree);
-  },
-};
-
 // ---------- Effets visuels ----------
 const effets = [];
 let secousse = 0, gel = 0;
@@ -254,33 +282,35 @@ function eclats(x, y, coul, n, force) {
 }
 const mot = (x, y, txt) => effets.push({ n: 'texte', x, y: y - 120, txt, coul: '#fff', t: 0, d: 0.9 });
 function traiter(ev) {
+  Journal.noter(ev);
   const coul = COUL[ev.i];
-  if (ev.n === 'coup') { effets.push({ ...ev, coul, t: 0, d: 0.16 }); son.jouer(500, 180, 0.09, 'sawtooth', 0.06); }
-  if (ev.n === 'tir') son.jouer(900, 300, 0.12, 'triangle', 0.12);
-  if (ev.n === 'eclat') eclats(ev.x, ev.y + 40, coul, 5, 180);
+  if (ev.n === 'coup') { effets.push({ ...ev, coul, t: 0, d: 0.16 }); Son.effet('frappe_' + combat.j[ev.i].type); }
+  if (ev.n === 'tir') Son.effet('tir_' + combat.j[ev.i].type);
+  if (ev.n === 'eclat') { eclats(ev.x, ev.y + 40, coul, 5, 180); Son.effet('eclat'); }
   if (ev.n === 'touche') {
     eclats(ev.x, ev.y, coul, 16, 420); mot(ev.x, ev.y, '-' + ev.degats);
     secousse = Math.max(secousse, ev.degats * 0.7); gel = 0.05;
-    son.jouer(190, 50, 0.18, 'square', 0.16);
+    Son.effet('touche', Math.min(1.3, 0.6 + ev.degats / 30));
     envoyer(J[ev.i], { t: 'vibre', d: 80 });
   }
   if (ev.n === 'parade' || ev.n === 'bloque') {
     eclats(ev.x, ev.y, '#fff', 12, 350); mot(ev.x, ev.y, ev.n === 'parade' ? 'Paré !' : 'Bloqué !');
-    gel = 0.06; son.jouer(1200, 1800, 0.2);
+    gel = 0.06; Son.effet(ev.n);
     envoyer(J[ev.i], { t: 'vibre', d: 30 });
   }
-  if (ev.n === 'pouvoir') { son.jouer(260, 600, 0.2, 'sine'); envoyer(J[ev.i], { t: 'recharge', d: ev.d }); }
+  if (ev.n === 'pouvoir') { Son.effet('pouvoir_' + ev.type); envoyer(J[ev.i], { t: 'recharge', d: ev.d }); }
   if (ev.n === 'eclipse') { eclats(ev.x, ev.y, coul, 18, 300); eclats(ev.x1, ev.y1, CLAIR[ev.i], 18, 300); }
   if (ev.n === 'choc') {
     effets.push({ ...ev, coul, t: 0, d: 0.35 }); eclats(ev.x, ev.y, coul, 14, 380);
-    secousse = Math.max(secousse, 10); son.jouer(120, 35, 0.35, 'sine', 0.4);
+    secousse = Math.max(secousse, 10); Son.effet('choc');
   }
   if (ev.n === 'fin') {
     const v = ev.gagnant;
+    Journal.terminer(combat);
     combat.j.forEach((f, i) => { if (f.pv <= 0) eclats(f.x, f.y, COUL[i], 60, 700); });
     if (v !== null && mode === 'duel') J[v].score++;
     message = v === null ? 'Égalité !' : CAMPS[v] + ' l\'emporte !';
-    secousse = 18; son.jouer(300, 900, 0.6, 'triangle', 0.25);
+    secousse = 18; Son.effet('mort'); if (v !== null) Son.effet('duelGagne');
     phase = 'fin'; compte = mode === 'duel' ? 3.5 : 2.2; etat();
   }
 }
@@ -371,7 +401,7 @@ function dessinerEffets(dt) {
 }
 function dessinerBarres() {
   combat.j.forEach((f, i) => {
-    const p = Jeu.PIECES[f.type], l = 600, x = i ? Jeu.L - 70 - l : 70, v = l * Math.max(0, f.pv) / p.pv;
+    const p = Jeu.PIECES[f.type], l = 600, x = i ? Jeu.L - 70 - l : 70, v = l * Math.max(0, f.pv) / f.max;
     g.fillStyle = '#3d3350'; g.fillRect(x - 4, 10, l + 8, 36);
     g.fillStyle = COUL[i]; g.fillRect(i ? x + l - v : x, 14, v, 28);
     texte(`${CAMPS[i]} · ${p.nom}`, i ? x + l - 10 : x + 10, 37, 26, '#fff', i ? 'right' : 'left');
@@ -409,9 +439,9 @@ function dessinerEchiquier(t) {
     if (partie.pris[i].length) texte('Pertes', x, 215, 26, '#cfc4de');
   });
   const s = sel !== null && partie.cases[sel], nuit = Plateau.niveau(partie.n);
-  const info = s ? `${Jeu.PIECES[s.type].nom} : ${Math.ceil(s.pv)} / ${Plateau.max(s.type)} points de vie`
+  const info = s ? `${Jeu.PIECES[s.type].nom} : ${Math.ceil(s.pv)} / ${Math.round(s.max)} points de vie`
     : nuit ? 'Crépuscule : les cases roses blessent, plus rien ne guérit'
-      : partie.n >= 70 ? `Crépuscule dans ${80 - partie.n} tours` : `Tour ${partie.n + 1}`;
+      : partie.n >= 70 ? `Crépuscule dans ${80 - partie.n} tours` : partie.n ? `Tour ${partie.n + 1}` : `${CAMPS[partie.tour]} commence`;
   texte(info, Jeu.L / 2, 878, 28, nuit && !s ? '#ff9be6' : '#fff');
   if (phase === 'annonce') {
     const { de, a } = partie.dernier;
@@ -431,12 +461,13 @@ function simuler(dt) {
     if (m) jouerCoup(m.de, m.a);
   } else if (phase === 'annonce') {
     if ((compte -= dt) > 0) return;
-    const { de, a } = partie.dernier, f = [partie.cases[de], partie.cases[a]].sort((x, y) => x.i - y.i);
-    lancerDuel(f[0].type, f[1].type, f[0].pv, f[1].pv); etat();
+    const f = Plateau.duellistes(partie);
+    lancerDuel(f[0].type, f[1].type, f[0].pv, f[1].pv, f[0].max, f[1].max); etat();
   } else if (phase === 'compte') {
-    if ((compte -= dt) > 0) return;
+    const s = Math.ceil(compte);
+    if ((compte -= dt) > 0) { if (Math.ceil(compte) < s) Son.effet('decompte'); return; }
     phase = 'combat'; cumul = 0; J.forEach(j => { j.tA = j.tP = 0; });
-    etat(); son.jouer(600, 900, 0.3);
+    etat(); Son.effet('partez');
   } else if (phase === 'fin') {
     if ((compte -= dt) <= 0) finDuel();
   } else if (phase === 'victoire') {
@@ -448,6 +479,7 @@ function simuler(dt) {
       cumul -= Jeu.PAS;
       Jeu.avancer(combat, J.map(entree));
       J.forEach(j => { j.tA -= Jeu.PAS; j.tP -= Jeu.PAS; });
+      if (combat.t > Jeu.MORT_SUBITE && !Son.presse) { Son.presse = true; Son.effet('zone'); }
       combat.evts.splice(0).forEach(traiter);
     }
   }
@@ -461,6 +493,8 @@ function image(ms) {
   pause = phase !== 'salon' && phase !== 'victoire' && absent >= 0;
   if ($('#reprise').hidden === pause) $('#reprise').hidden = !pause;
   if (!pause && phase !== 'salon') simuler(dt);
+  Son.musique(pause || phase === 'victoire' ? null : ['compte', 'combat', 'fin'].includes(phase) ? 'combat' : 'plateau');
+  if ($('#son').hidden !== Son.actif()) $('#son').hidden = Son.actif();
 
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#14101c'; g.fillRect(0, 0, toile.width, toile.height);
   secousse *= Math.exp(-9 * dt);
