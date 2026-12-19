@@ -103,7 +103,7 @@ function afficherEchiquier() {
   const f = sel !== null && p.cases[sel], piece = f && Jeu.PIECES[f.type];
   $('#tour').textContent = etat.phase === 'victoire' ? etat.message : etat.phase === 'annonce' ? 'Duel ! Regardez la TV'
     : moi ? 'À vous de jouer' : 'Tour de l\'adversaire';
-  $('#detail').textContent = f ? `${piece.nom}, ${Math.ceil(f.pv)} / ${Math.round(f.max)} points de vie. ${piece.desc}${f.type === 'roi' ? ` S'il attaque, il se bat sans le bonus de ses alliés (${piece.pv} au maximum).` : ''}`
+  $('#detail').textContent = f ? `${piece.nom}, ${Math.ceil(f.pv)} / ${Math.round(f.max)} points de vie. ${piece.desc}${f.type === 'roi' ? ` S'il attaque, il se bat sans le bonus de ses alliés (${piece.pv} au maximum).` : ''}${[sel - 2, sel + 2].some(n => Plateau.roque(p, sel, n)) ? ' Roque possible : touchez la case à deux colonnes du roi.' : ''}`
     : !moi ? '' : Plateau.niveau(p.n) ? 'Crépuscule : quittez les cases roses !' : 'Touchez une pièce, puis sa destination.';
   $('#abandon').hidden = etat.phase !== 'plateau';
   const paysage = innerWidth > innerHeight, d = devicePixelRatio || 1;

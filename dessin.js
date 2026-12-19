@@ -84,7 +84,7 @@ const Dessin = (() => {
     }
   }
 
-  // o : { tourne, sel, coups, glisse: { de, a, q }, duel: { de, a }, t }
+  // o : { tourne, sel, coups, glisse: { de, a, q, tour: { de, a } }, duel: { de, a }, t }
   function plateau(g, x0, y0, s, p, o = {}) {
     const t = o.t || 0, pos = n => { const m = o.tourne ? 63 - n : n; return [x0 + (m & 7) * s, y0 + (m >> 3) * s]; };
     const bord = s * 0.12;
@@ -106,7 +106,8 @@ const Dessin = (() => {
     const pieces = p.cases.map((f, n) => {
       if (!f) return null;
       let [x, y] = pos(n);
-      if (o.glisse && o.glisse.a === n) { const [a, b] = pos(o.glisse.de), q = o.glisse.q; x = a + (x - a) * q; y = b + (y - b) * q; }
+      const m = o.glisse && (o.glisse.a === n ? o.glisse : o.glisse.tour && o.glisse.tour.a === n ? o.glisse.tour : null); // au roque, la tour glisse aussi
+      if (m) { const [a, b] = pos(m.de), q = o.glisse.q; x = a + (x - a) * q; y = b + (y - b) * q; }
       return { f, x, y };
     }).filter(Boolean).sort((a, b) => a.y - b.y);
     for (const { f, x, y } of pieces) {

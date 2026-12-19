@@ -166,7 +166,7 @@ function jouerCoup(de, a) {
   if (!r) return;
   preparerTour();
   if (r.duel) { phase = 'annonce'; compte = 1.8; Son.effet('duel'); etat(); return; }
-  glisse = { de, a, q: 0 };
+  glisse = { ...partie.dernier, q: 0 };
   Son.effet(reines() > dames ? 'promotion' : 'poser');
   if (Plateau.niveau(partie.n) > nuit) Son.effet('crepuscule');
   partie.fini ? finPartie() : etat();

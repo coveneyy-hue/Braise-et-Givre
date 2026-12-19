@@ -34,6 +34,17 @@ const Plateau = (() => {
     return p;
   }
 
+  // Roque : déplacement de la tour si le roi va de « de » à « a » (deux colonnes), sinon null.
+  // Ni le roi ni la tour ne doivent avoir bougé, et les cases entre eux doivent être vides.
+  function roque(p, de, a) {
+    const f = p.cases[de];
+    if (!f || f.type !== 'roi' || f.bouge || de !== (f.i ? 4 : 60) || Math.abs(a - de) !== 2) return null;
+    const s = Math.sign(a - de), coin = s > 0 ? de + 3 : de - 4, t = p.cases[coin];
+    if (!t || t.type !== 'tour' || t.i !== f.i || t.bouge) return null;
+    for (let n = de + s; n !== coin; n += s) if (p.cases[n]) return null;
+    return { de: coin, a: de + s };
+  }
+
   // Cases où la pièce peut aller. Il n'y a pas d'échec : le roi peut être attaqué, et se défendre.
   function coups(p, de) {
     const f = p.cases[de], r = [];
@@ -60,7 +71,10 @@ const Plateau = (() => {
       }
     }
     if (f.type === 'cavalier') SAUTS.forEach(d => voir(...d));
-    if (f.type === 'roi') [...DROIT, ...DIAG].forEach(d => voir(...d));
+    if (f.type === 'roi') {
+      [...DROIT, ...DIAG].forEach(d => voir(...d));
+      for (const a of [de + 2, de - 2]) if (roque(p, de, a)) r.push(a);
+    }
     if (f.type === 'tour' || f.type === 'reine') DROIT.forEach(d => voir(...d, 7));
     if (f.type === 'fou' || f.type === 'reine') DIAG.forEach(d => voir(...d, 7));
     return r;
@@ -98,9 +112,12 @@ const Plateau = (() => {
   // Joue un coup. Renvoie null s'il est interdit, { duel: false } ou { duel: true } si la case est occupée.
   function jouer(p, de, a) {
     if (!coups(p, de).includes(a)) return null;
+    const t = roque(p, de, a);
     p.dernier = { de, a };
     if (p.cases[a]) return { duel: true };
-    p.cases[a] = p.cases[de]; p.cases[de] = null;
+    const bouger = m => { const f = p.cases[m.de]; f.bouge = true; p.cases[m.a] = f; p.cases[m.de] = null; };
+    bouger({ de, a });
+    if (t) { bouger(t); p.dernier.tour = t; }
     promouvoir(p, a); finTour(p);
     return { duel: false };
   }
@@ -119,6 +136,7 @@ const Plateau = (() => {
     for (const f of [att, def]) f.pv = pv[f.i] / d[f.i].max * f.max;
     const morts = [att, def].filter(f => f.pv <= 0);
     for (const f of morts) p.pris[f.i].push(f.type);
+    att.bouge = true;
     p.cases[de] = null;
     p.cases[a] = def.pv > 0 ? def : att.pv > 0 ? att : null;
     promouvoir(p, a); majRois(p);
@@ -149,20 +167,22 @@ const Plateau = (() => {
       const att = p.cases[m.de], def = p.cases[m.a], y = m.a >> 3, x = m.a & 7;
       let n = gain(p, m) + hasard() * 0.25;
       if (att.type === 'pion') n += (att.i ? y : 7 - y) * 0.05;
-      else if (att.type !== 'roi') n += (3.5 - Math.abs(x - 3.5) + 3.5 - Math.abs(y - 3.5)) * 0.04;
-      else n -= 0.3;
+      if (att.type !== 'roi' && att.type !== 'pion') n += (3.5 - Math.abs(x - 3.5) + 3.5 - Math.abs(y - 3.5)) * 0.04;
+      const t = roque(p, m.de, m.a);
+      if (att.type === 'roi') n += t ? 0.35 : -0.3; // mettre le roi à l'abri vaut un petit bonus
       const apres = { n: p.n + 2 }; // quitter les cases dangereuses, surtout avec le roi
       n -= (danger(apres, m.a) - danger(apres, m.de)) * (att.type === 'roi' ? 4 : VALEUR[att.type] * 0.25);
       // Meilleure réponse adverse, en supposant l'issue la plus probable du duel
       const suite = { ...p, cases: p.cases.slice(), tour: 1 - p.tour };
       suite.cases[m.de] = null;
       if (!def || chance(enDuel(att, true), def) >= 0.5) suite.cases[m.a] = att;
+      if (t) { suite.cases[t.a] = p.cases[t.de]; suite.cases[t.de] = null; }
       n -= 0.9 * Math.max(0, ...tousLesCoups(suite).map(r => gain(suite, r)));
       if (n > note) { note = n; mieux = m; }
     }
     return mieux;
   }
 
-  return { creer, niveau, danger, coups, tousLesCoups, jouer, duellistes, resoudre, choisir, chance, max };
+  return { creer, niveau, danger, coups, roque, tousLesCoups, jouer, duellistes, resoudre, choisir, chance, max };
 })();
 if (typeof module !== 'undefined') module.exports = Plateau;
