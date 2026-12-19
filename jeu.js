@@ -45,31 +45,37 @@ const Jeu = (() => {
     },
   };
 
+  // Réglages de la partie. regen : % de sa vie maximale qu'une pièce blessée récupère au début de chaque tour de son camp
+  const PARTIE = { nom: 'Partie', regen: 4 };
+  const VALEURS = { partie: PARTIE, ...PIECES };
+
   // Valeurs que les joueurs peuvent régler : [clé, nom, minimum, maximum, pas]
-  const VIE = ['pv', 'Vie', 10, 400, 5], ATTAQUE = ['degats', 'Attaque', 1, 60, 1], CADENCE = ['recharge', 'Délai (s)', 0.3, 2, 0.05];
+  const VIE = ['pv', 'Vie', 10, 400, 5], ATTAQUE = ['degats', 'Attaque', 1, 60, 1], CADENCE = ['recharge', 'Délai (s)', 0.3, 2, 0.05],
+    VITESSE = ['vitesse', 'Déplacement', 150, 600, 10]; // à garder en dernier : le journal compare les valeurs dans l'ordre
   const CHAMPS = {
-    pion: [ATTAQUE, VIE, CADENCE],
-    cavalier: [ATTAQUE, ['choc', 'Bond', 1, 60, 1], VIE, CADENCE],
-    fou: [ATTAQUE, ['croixDegats', 'Croix', 1, 60, 1], VIE, CADENCE],
-    tour: [ATTAQUE, VIE, CADENCE],
-    reine: [ATTAQUE, ['bombe', 'Bombe', 1, 60, 1], VIE, CADENCE],
-    roi: [ATTAQUE, ['onde', 'Onde', 1, 60, 1], VIE, ['parAllie', 'Vie par allié', 0, 20, 1], CADENCE],
+    partie: [['regen', 'Régénération par tour (%)', 0, 25, 1]],
+    pion: [ATTAQUE, VIE, CADENCE, VITESSE],
+    cavalier: [ATTAQUE, ['choc', 'Bond', 1, 60, 1], VIE, CADENCE, VITESSE],
+    fou: [ATTAQUE, ['croixDegats', 'Croix', 1, 60, 1], VIE, CADENCE, VITESSE],
+    tour: [ATTAQUE, VIE, CADENCE, VITESSE],
+    reine: [ATTAQUE, ['bombe', 'Bombe', 1, 60, 1], VIE, CADENCE, VITESSE],
+    roi: [ATTAQUE, ['onde', 'Onde', 1, 60, 1], VIE, ['parAllie', 'Vie par allié', 0, 20, 1], CADENCE, VITESSE],
   };
-  const ORIGINE = JSON.parse(JSON.stringify(PIECES));
+  const ORIGINE = JSON.parse(JSON.stringify(VALEURS));
   function regler(type, cle, v) {
     const c = Object.hasOwn(CHAMPS, type) && CHAMPS[type].find(x => x[0] === cle);
     if (!c || !Number.isFinite(v)) return false;
-    PIECES[type][cle] = Math.round(borne(v, c[2], c[3]) * 100) / 100;
+    VALEURS[type][cle] = Math.round(borne(v, c[2], c[3]) * 100) / 100;
     return true;
   }
   // Seulement ce qui diffère des valeurs d'origine : { reine: { degats: 12 } }
   function reglages() {
     const r = {};
-    for (const t in CHAMPS) for (const [cle] of CHAMPS[t]) if (PIECES[t][cle] !== ORIGINE[t][cle]) (r[t] = r[t] || {})[cle] = PIECES[t][cle];
+    for (const t in CHAMPS) for (const [cle] of CHAMPS[t]) if (VALEURS[t][cle] !== ORIGINE[t][cle]) (r[t] = r[t] || {})[cle] = VALEURS[t][cle];
     return r;
   }
   function appliquer(r) {
-    for (const t in CHAMPS) for (const [cle] of CHAMPS[t]) PIECES[t][cle] = ORIGINE[t][cle];
+    for (const t in CHAMPS) for (const [cle] of CHAMPS[t]) VALEURS[t][cle] = ORIGINE[t][cle];
     for (const t in r || {}) for (const cle in r[t]) regler(t, cle, r[t][cle]);
   }
 
@@ -363,6 +369,6 @@ const Jeu = (() => {
     };
   }
 
-  return { L, H, MARGE, PAS, PILIERS, MORT_SUBITE, PIECES, CHAMPS, ORIGINE, regler, reglages, appliquer, creer, avancer, zone, creerOrdi, borne };
+  return { L, H, MARGE, PAS, PILIERS, MORT_SUBITE, PIECES, PARTIE, VALEURS, CHAMPS, ORIGINE, regler, reglages, appliquer, creer, avancer, zone, creerOrdi, borne };
 })();
 if (typeof module !== 'undefined') module.exports = Jeu;

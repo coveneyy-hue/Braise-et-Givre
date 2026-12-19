@@ -45,7 +45,8 @@ const Journal = (() => {
   }
   // Compare les victoires réelles aux victoires attendues, pour les valeurs de jeu actuelles seulement
   function analyser(duels) {
-    const meme = f => J.CHAMPS[f.type] && JSON.stringify(f.valeurs) === JSON.stringify(valeurs(f.type));
+    // Un duel noté avant l'ajout d'un réglage compte comme joué avec la valeur d'origine
+    const meme = f => J.CHAMPS[f.type] && valeurs(f.type).every((v, k) => v === (f.valeurs[k] ?? J.ORIGINE[f.type][J.CHAMPS[f.type][k][0]]));
     const utiles = duels.filter(d => d.j.every(meme) && d.j[0].type !== d.j[1].type);
     const lignes = utiles.map(d => {
       const [a, b] = d.j, humains = d.j.map(f => f.joueur === 'humain');

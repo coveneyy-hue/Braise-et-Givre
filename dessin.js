@@ -1,7 +1,7 @@
 // Dessin des pièces et de l'échiquier, partagé par la TV et les cellulaires
 const Dessin = (() => {
   const COUL = ['#ff8a4c', '#7cc9f2'], CLAIR = ['#ffd9a0', '#e4f7ff'], SOMBRE = ['#8c2f1b', '#27568c'];
-  const ENCRE = '#17111f', POLICE = '"Trebuchet MS", "Segoe UI", sans-serif';
+  const ENCRE = '#17111f', OR = '#ffd23f', POLICE = '"Trebuchet MS", "Segoe UI", sans-serif';
 
   function ellipse(g, x, y, rx, ry) { g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 6.2832); }
   function contour(g) { g.stroke(); g.fill(); }
@@ -27,6 +27,9 @@ const Dessin = (() => {
       g.lineTo(bx + 7 * e, y); g.fill();
     }
   }
+
+  // Taille sur l'échiquier : le rang se voit d'un coup d'œil
+  const TAILLE = { pion: 0.97, cavalier: 1.1, fou: 1.1, tour: 1.12, reine: 1.14, roi: 1.16 };
 
   // Figure debout, les pieds au point (0, 0), environ 130 de haut
   function figure(g, type, i, t = 0, clair = false) {
@@ -57,19 +60,27 @@ const Dessin = (() => {
       trace(g, [[-38, -74], [-38, -108], [-21, -108], [-21, -94], [-9, -94], [-9, -108], [9, -108], [9, -94], [21, -94], [21, -108], [38, -108], [38, -74]]);
       g.fillStyle = CLAIR[i]; g.beginPath(); g.moveTo(-9, -12); g.lineTo(-9, -32); g.quadraticCurveTo(0, -46, 9, -32); g.lineTo(9, -12); g.fill();
       yeux(5, -62);
-    } else if (type === 'reine') { // robe évasée, haute couronne
-      trace(g, [[-32, -8], [-22, -20, -9, -62], [-16, -80], [16, -80], [9, -62], [22, -20, 32, -8]]);
-      couronne(g, i, 0, -114, 1, t, 5);
-      g.fillStyle = corps; ellipse(g, 0, -98, 19, 20); contour(g);
-      yeux(4, -99);
-      g.fillStyle = CLAIR[i]; ellipse(g, 0, -62, 7, 7); g.fill();
-    } else { // roi : large manteau, barbe et couronne massive
-      trace(g, [[-39, -8], [-42, -66, -20, -84], [20, -84], [42, -66, 39, -8]]);
-      g.fillStyle = SOMBRE[i]; g.beginPath(); g.moveTo(-8, -80); g.lineTo(8, -80); g.lineTo(14, -10); g.lineTo(-14, -10); g.fill();
-      couronne(g, i, 0, -120, 1.25, t, 5);
-      g.fillStyle = corps; ellipse(g, 0, -100, 25, 23); contour(g);
-      yeux(5, -104);
-      g.fillStyle = CLAIR[i]; g.beginPath(); g.moveTo(-14, -92); g.quadraticCurveTo(4, -84, 22, -92); g.quadraticCurveTo(16, -62, 4, -56); g.quadraticCurveTo(-10, -66, -14, -92); g.fill();
+    } else if (type === 'reine') { // fine : robe en cloche, taille serrée, grand col et diadème à perles
+      g.fillStyle = SOMBRE[i]; trace(g, [[-12, -70], [-40, -84, -34, -116], [0, -100, 34, -116], [40, -84, 12, -70]]);
+      g.fillStyle = corps; trace(g, [[-39, -8], [-32, -36, -8, -56], [-17, -80], [17, -80], [8, -56], [32, -36, 39, -8], [0, 4, -39, -8]]);
+      g.fillStyle = CLAIR[i]; g.beginPath(); g.moveTo(0, -54); g.quadraticCurveTo(14, -32, 15, -6); g.lineTo(-15, -6); g.quadraticCurveTo(-14, -32, 0, -54); g.fill();
+      g.fillStyle = OR; trace(g, [[-17, -106], [-27, -130], [-11, -119], [0, -138], [11, -119], [27, -130], [17, -106]]);
+      g.fillStyle = corps; ellipse(g, 0, -95, 16, 17); contour(g);
+      g.fillStyle = CLAIR[i]; g.lineWidth = 3;
+      for (const [x, y] of [[-27, -131], [0, -139], [27, -131]]) { ellipse(g, x, y, 6, 6); contour(g); }
+      yeux(1, -95);
+    } else { // roi massif : cape large, col de fourrure, barbe, couronne d'or et sceptre
+      g.fillStyle = SOMBRE[i]; trace(g, [[-46, -6], [-50, -62, -26, -84], [26, -84], [50, -62, 46, -6], [0, 6, -46, -6]]);
+      g.fillStyle = corps; trace(g, [[-24, -6], [-26, -78], [26, -78], [24, -6]]);
+      g.fillStyle = OR; g.fillRect(-23, -36, 46, 9);
+      g.fillStyle = CLAIR[i]; trace(g, [[-36, -70], [-34, -88, -18, -86], [18, -86], [34, -88, 36, -70], [0, -56, -36, -70]]);
+      couronne(g, i, 0, -124, 0.8, t, 3);
+      g.fillStyle = corps; ellipse(g, 0, -96, 23, 20); contour(g);
+      g.fillStyle = '#fff'; trace(g, [[-21, -93], [0, -84, 21, -93], [20, -62, 0, -50], [-20, -62, -21, -93]]);
+      g.fillStyle = OR; trace(g, [[-25, -104], [-31, -132], [-13, -120], [0, -134], [13, -120], [31, -132], [25, -104]]);
+      yeux(-4, -98);
+      g.beginPath(); g.moveTo(42, -4); g.lineTo(42, -74); g.stroke();
+      g.fillStyle = OR; ellipse(g, 42, -78, 9, 9); contour(g);
     }
   }
 
@@ -99,8 +110,10 @@ const Dessin = (() => {
       return { f, x, y };
     }).filter(Boolean).sort((a, b) => a.y - b.y);
     for (const { f, x, y } of pieces) {
-      g.save(); g.translate(x + s / 2, y + s * 0.9); g.scale(s / 165, s / 165);
+      g.save(); g.translate(x + s / 2, y + s * 0.94); const e = s / 165 * TAILLE[f.type]; g.scale(e, e);
       figure(g, f.type, f.i, t); g.restore();
+    }
+    for (const { f, x, y } of pieces) { // les barres de vie passent devant toutes les pièces
       const part = f.pv / f.max;
       if (part < 0.995) {
         g.fillStyle = ENCRE; g.fillRect(x + s * 0.12, y + s * 0.9, s * 0.76, s * 0.09);

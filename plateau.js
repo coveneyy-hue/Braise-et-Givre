@@ -3,7 +3,6 @@
 const Plateau = (() => {
   const J = typeof Jeu !== 'undefined' ? Jeu : require('./jeu.js');
   const RANG = ['tour', 'cavalier', 'fou', 'reine', 'roi', 'fou', 'cavalier', 'tour'];
-  const SOIN = 0.04;       // part de vie que chaque pièce blessée récupère au début de son tour
   // Crépuscule : à partir de ces tours, les 1, 2 puis 4 rangs extérieurs blessent, et plus rien ne guérit
   const CREPUSCULE = [[140, 4], [110, 2], [80, 1]], BRULURE = 0.15;
   const DROIT = [[0, 1], [0, -1], [1, 0], [-1, 0]], DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
@@ -82,7 +81,7 @@ const Plateau = (() => {
     const nuit = niveau(p.n) > 0;
     p.cases.forEach((f, n) => {
       if (!f || f.i !== p.tour) return;
-      if (!nuit) f.pv = Math.min(f.max, f.pv + f.max * SOIN);
+      if (!nuit) f.pv = Math.min(f.max, f.pv + f.max * J.PARTIE.regen / 100);
       else if (danger(p, n) && (f.pv -= f.max * BRULURE) <= 0) {
         p.cases[n] = null; p.pris[f.i].push(f.type);
         if (f.type === 'roi') { p.fini = true; p.gagnant = 1 - f.i; }

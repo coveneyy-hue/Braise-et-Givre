@@ -46,8 +46,8 @@ const Reglages = (() => {
     ligne(sons, 'Effets', 0, 10, 1, () => volumes.effets, 7, v => envoyer({ t: 'volume', cle: 'effets', v }));
     for (const [type, champs] of Object.entries(Jeu.CHAMPS)) {
       const s = elem('section', '', grille);
-      elem('h3', Jeu.PIECES[type].nom, s);
-      for (const [cle, nom, min, max, pas] of champs) ligne(s, nom, min, max, pas, () => Jeu.PIECES[type][cle], Jeu.ORIGINE[type][cle], v => envoyer({ t: 'reglage', type, cle, v }));
+      elem('h3', Jeu.VALEURS[type].nom, s);
+      for (const [cle, nom, min, max, pas] of champs) ligne(s, nom, min, max, pas, () => Jeu.VALEURS[type][cle], Jeu.ORIGINE[type][cle], v => envoyer({ t: 'reglage', type, cle, v }));
     }
     const maj = v => { if (v) volumes = v; lignes.forEach(f => f()); };
     maj();
