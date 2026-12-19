@@ -12,14 +12,31 @@ body[data-camp="0"] { --c: #ff8a4c; }
 body[data-camp="1"] { --c: #7cc9f2; }
 .ecran { position: fixed; inset: 0; display: none; padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
 .ecran.actif { display: flex; }
-#attente, #choix { flex-direction: column; justify-content: center; gap: 12px; text-align: center; }
+#attente, #choix { flex-direction: column; justify-content: safe center; overflow-y: auto; gap: 12px; text-align: center; }
 h1 { font-size: 24px; color: var(--c); }
 p { font-size: 17px; line-height: 1.35; }
-#pieces { display: flex; gap: 12px; }
+#pieces { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#pieces.cache { display: none; }
+#modes { display: flex; gap: 10px; }
+#modes button { flex: 1; min-height: 46px; padding: 8px; }
+@media (orientation: landscape) {
+  #pieces { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #attente, #choix { gap: 8px; }
+  #pieces button { padding: 6px; min-height: 48px; }
+  #pieces small { font-size: 12px; }
+}
+/* Cellulaire couché : peu de hauteur, on garde seulement les noms */
+@media (max-height: 430px) { #pieces small { display: none !important; } }
+#jeu { flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+#jeu canvas { touch-action: manipulation; }
+#cote { display: flex; flex-direction: column; gap: 10px; text-align: center; width: 100%; max-width: 460px; }
+#tour { font-size: 22px; font-weight: bold; color: var(--c); }
+#detail { min-height: 4.2em; font-size: 16px; }
+#abandon { align-self: center; font-size: 15px; min-height: 44px; padding: 6px 18px; background: transparent; }
+@media (orientation: landscape) { #jeu { flex-direction: row; gap: 18px; } #cote { width: auto; flex: 1; } }
 button { font-family: inherit; font-size: 18px; font-weight: bold; color: inherit; border: 3px solid #4b4060; border-radius: 10px; background: #2b2338; padding: 12px; min-height: 52px; }
-#pieces button { flex: 1; }
 #pieces small { display: block; font-size: 14px; font-weight: normal; margin-top: 4px; }
-#pieces button.choisi { border-color: var(--c); background: #3b3050; }
+#pieces button.choisi, #modes button.choisi { border-color: var(--c); background: #3b3050; }
 #pret { background: var(--c); color: #17111f; border-color: var(--c); font-size: 22px; }
 #pret.oui { background: transparent; color: var(--c); }
 button[hidden] { display: none; }
@@ -42,9 +59,14 @@ button[hidden] { display: none; }
 <div id="attente" class="ecran actif"><h1>Braise & Givre</h1><p id="texte">Connexion à la TV…</p><button id="reessayer" hidden>Réessayer</button></div>
 <div id="choix" class="ecran">
   <h1 id="camp"></h1><p id="resultat"></p>
+  <div id="modes"><button data-mode="partie">Partie complète</button><button data-mode="duel">Duel rapide</button></div>
   <div id="pieces"></div>
   <button id="pret">Je suis prêt</button>
   <button id="solo">Jouer contre l'ordinateur</button>
+</div>
+<div id="jeu" class="ecran">
+  <canvas id="echiquier"></canvas>
+  <div id="cote"><p id="tour"></p><p id="detail"></p><button id="abandon">Abandonner</button></div>
 </div>
 <div id="manette" class="ecran">
   <div id="gauche"><div id="socle"><div id="pouce"></div></div><span>Bouger</span></div>
@@ -52,6 +74,8 @@ button[hidden] { display: none; }
 </div>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="jeu.js"></script>
+<script src="plateau.js"></script>
+<script src="dessin.js"></script>
 <script src="manette.js"></script>
 </body>
 </html>

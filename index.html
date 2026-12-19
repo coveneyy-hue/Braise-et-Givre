@@ -24,6 +24,10 @@ h1 b:last-child { color: #7cc9f2; }
 #qr { width: 38vh; height: 38vh; background: #fff; margin: 0 auto 1.5vh; padding: 1vh; color: #222; display: grid; place-items: center; }
 #qr svg { width: 100%; height: 100%; display: block; }
 #adresse { font-size: 2.2vh; overflow-wrap: anywhere; max-width: 42vh; margin: auto; }
+#mode { font-size: 3.4vh; font-weight: bold; margin-bottom: 1.5vh; }
+#reprise { position: fixed; left: 50%; bottom: 8vh; width: 46vh; height: 46vh; margin-left: -23vh; background: #fff; padding: 1vh; }
+#reprise[hidden] { display: none; }
+#reprise svg { width: 100%; height: 100%; display: block; }
 #info { grid-column: 1 / -1; text-align: center; font-size: 2.6vh; min-height: 1.4em; }
 </style>
 </head>
@@ -32,13 +36,16 @@ h1 b:last-child { color: #7cc9f2; }
 <main id="salon">
   <h1><b>Braise</b> & <b>Givre</b></h1>
   <section class="camp" id="c0"><h2>Braise</h2><p class="piece"></p><p class="desc"></p><p class="statut"></p></section>
-  <div id="centre"><div id="qr">Connexion…</div><p id="adresse"></p></div>
+  <div id="centre"><p id="mode"></p><div id="qr">Connexion…</div><p id="adresse"></p></div>
   <section class="camp" id="c1"><h2>Givre</h2><p class="piece"></p><p class="desc"></p><p class="statut"></p></section>
   <p id="info"></p>
 </main>
+<div id="reprise" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="jeu.js"></script>
+<script src="plateau.js"></script>
+<script src="dessin.js"></script>
 <script src="tv.js"></script>
 </body>
 </html>

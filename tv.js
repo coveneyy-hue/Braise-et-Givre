@@ -1,13 +1,16 @@
 // Écran TV : il héberge la partie, les cellulaires ne font qu'envoyer leurs commandes
 const $ = s => document.querySelector(s);
-const COUL = ['#ff8a4c', '#7cc9f2'], CLAIR = ['#ffd9a0', '#e4f7ff'], SOMBRE = ['#8c2f1b', '#27568c'], CAMPS = ['Braise', 'Givre'];
-const ENCRE = '#17111f', POLICE = '"Trebuchet MS", "Segoe UI", sans-serif';
+const { COUL, CLAIR, ENCRE } = Dessin;
+const CAMPS = ['Braise', 'Givre'], ADRESSE_ORDI = 0.4;
 
 const joueur = () => ({ conn: null, jeton: null, vu: 0, clavier: false, ordi: null, piece: 'pion', pret: false, score: 0,
   x: 0, y: 0, a: false, an: 0, pn: 0, tA: 0, tP: 0 });
 const J = [joueur(), joueur()];
-let phase = 'salon', compte = 0, combat = null, message = '', pause = false;
+// Phases : salon, plateau, annonce (duel imminent), compte, combat, fin (du duel), victoire (de la partie)
+let mode = 'partie', phase = 'salon', compte = 0, combat = null, partie = null, message = '', pause = false;
+let sel = null, glisse = null, pense = 0;
 const occupe = j => !!(j.jeton || j.clavier || j.ordi);
+const perdu = j => !!j.jeton && !j.conn;
 
 // ---------- Connexion des cellulaires ----------
 const LETTRES = 'ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -16,13 +19,17 @@ let code = sessionStorage.code || nouveauCode(), peer;
 
 function envoyer(j, m) { if (j.conn && j.conn.open) j.conn.send(m); }
 function etat() {
-  J.forEach((j, i) => envoyer(j, { t: 'etat', phase, camp: i, piece: j.piece, pret: j.pret, message,
-    adversaire: J[1 - i].ordi ? 'ordi' : occupe(J[1 - i]) ? 'humain' : 'aucun', scores: J.map(x => x.score) }));
+  J.forEach((j, i) => {
+    const o = J[1 - i];
+    envoyer(j, { t: 'etat', phase, mode, camp: i, piece: combat ? combat.j[i].type : j.piece, pret: j.pret, message, partie,
+      adversaire: o.ordi ? 'ordi' : occupe(o) && !(phase === 'salon' && perdu(o)) ? 'humain' : 'aucun', scores: J.map(x => x.score) });
+  });
   afficherSalon();
+  sauver();
 }
 
 function heberger() {
-  if (typeof Peer === 'undefined') { $('#qr').textContent = 'Pas d\'accès Internet : clavier seulement'; return; }
+  if (typeof Peer === 'undefined') { $('#qr').textContent = 'Pas d\'accès Internet : clavier et souris seulement'; return; }
   peer = new Peer('braise-givre-' + code);
   peer.on('open', () => { sessionStorage.code = code; afficherQR(); });
   peer.on('connection', conn => {
@@ -48,16 +55,17 @@ async function afficherQR() {
   if (typeof qrcode === 'undefined') { $('#qr').textContent = 'Ouvrez l\'adresse ci-dessous'; return; }
   const q = qrcode(0, 'M');
   q.addData(url); q.make();
-  $('#qr').innerHTML = q.createSvgTag({ scalable: true, margin: 2 });
+  $('#qr').innerHTML = $('#reprise').innerHTML = q.createSvgTag({ scalable: true, margin: 2 });
 }
 
 const nombre = v => Number.isFinite(v) ? Jeu.borne(v, -1, 1) : 0;
+const caseValide = n => Number.isInteger(n) && n >= 0 && n < 64;
 function recevoir(conn, m) {
   if (!m || typeof m !== 'object') return;
   let j = J.find(x => x.conn === conn);
   if (m.t === 'salut' && typeof m.jeton === 'string') {
     j = J.find(x => x.jeton === m.jeton) || J.find(x => !occupe(x))
-      || J.find(x => x.jeton && !x.conn) // code rebalayé : on reprend la place du cellulaire perdu
+      || J.find(perdu) // code rebalayé : on reprend la place du cellulaire perdu
       || (phase === 'salon' && J.find(x => x.ordi));
     if (!j) return conn.send({ t: 'plein' });
     if (j.ordi) Object.assign(j, joueur());
@@ -66,65 +74,122 @@ function recevoir(conn, m) {
   }
   if (!j) return;
   j.vu = performance.now();
+  const i = J.indexOf(j);
   if (m.t === 'i') {
-    let x = nombre(m.x), y = nombre(m.y);
-    const n = Math.max(1, Math.hypot(x, y));
+    const x = nombre(m.x), y = nombre(m.y), n = Math.max(1, Math.hypot(x, y));
     j.x = x / n; j.y = y / n; j.a = !!m.a;
     // Des compteurs plutôt que des états : un appui très bref n'est jamais perdu
     if (m.an !== j.an) { j.an = m.an; j.tA = 0.15; }
     if (m.pn !== j.pn) { j.pn = m.pn; j.tP = 0.15; }
   } else if (phase === 'salon') {
     if (m.t === 'choix' && Object.keys(Jeu.PIECES).includes(m.piece) && !j.pret) j.piece = m.piece;
+    if (m.t === 'mode') changerMode(m.mode);
     if (m.t === 'pret') j.pret = !j.pret;
-    if (m.t === 'solo') ajouterOrdi(J[1 - J.indexOf(j)]);
+    if (m.t === 'solo') ajouterOrdi(J[1 - i]);
     etat(); verifierDepart();
+  } else if (m.t === 'abandon' && partie && !partie.fini) {
+    partie.fini = true; partie.gagnant = 1 - i; combat = null; finPartie();
+  } else if (phase === 'plateau' && partie.tour === i && !pause) {
+    if (m.t === 'sel') sel = caseValide(m.de) && Plateau.coups(partie, m.de).length ? m.de : null;
+    if (m.t === 'coup' && caseValide(m.de) && caseValide(m.a)) jouerCoup(m.de, m.a);
   }
 }
 
-const pieceAuHasard = () => Math.random() < 0.5 ? 'pion' : 'cavalier';
+const pieceAuHasard = () => Object.keys(Jeu.PIECES)[Math.random() * 6 | 0];
 function ajouterOrdi(j) {
-  if (occupe(j)) return;
-  Object.assign(j, joueur(), { ordi: Jeu.creerOrdi(0.4), pret: true, piece: pieceAuHasard() });
+  if (occupe(j) && !perdu(j)) return;
+  Object.assign(j, joueur(), { ordi: Jeu.creerOrdi(ADRESSE_ORDI), pret: true, piece: pieceAuHasard() });
+}
+function changerMode(m) {
+  if (!['partie', 'duel'].includes(m) || m === mode) return;
+  mode = m; message = '';
+  J.forEach(j => { j.score = 0; j.pret = !!j.ordi; });
+}
+
+// La partie survit à un rechargement de la page. Un duel interrompu se rejoue depuis l'échiquier.
+function sauver() {
+  if (phase === 'plateau') sessionStorage.partie = JSON.stringify({ partie, j: J.map(j => ({ jeton: j.jeton, clavier: j.clavier, ordi: !!j.ordi, score: j.score })) });
+  if (phase === 'salon' || phase === 'victoire') sessionStorage.removeItem('partie');
+}
+function restaurer() {
+  try {
+    const s = JSON.parse(sessionStorage.partie || 'null');
+    if (!s) return;
+    partie = s.partie; phase = 'plateau';
+    J.forEach((j, i) => Object.assign(j, s.j[i], { pret: true, ordi: s.j[i].ordi ? Jeu.creerOrdi(ADRESSE_ORDI) : null }));
+  } catch { sessionStorage.removeItem('partie'); }
 }
 
 // ---------- Déroulement ----------
 function verifierDepart() {
-  if (phase !== 'salon' || !J.every(j => occupe(j) && j.pret)) return;
-  combat = Jeu.creer(J[0].piece, J[1].piece);
-  effets.length = 0; phase = 'compte'; compte = 3; message = '';
+  if (phase !== 'salon' || !J.every(j => occupe(j) && !perdu(j) && j.pret)) return;
+  effets.length = 0; message = '';
+  if (mode === 'partie') { partie = Plateau.creer(); phase = 'plateau'; preparerTour(); }
+  else lancerDuel(J[0].piece, J[1].piece);
+  etat();
+}
+function lancerDuel(a, b, pvA, pvB) {
+  combat = Jeu.creer(a, b, pvA, pvB);
+  effets.length = 0; phase = 'compte'; compte = 3;
+}
+function preparerTour() { sel = null; pense = 1.1 + Math.random() * 0.6; }
+function jouerCoup(de, a) {
+  const r = Plateau.jouer(partie, de, a);
+  if (!r) return;
+  preparerTour();
+  if (r.duel) { phase = 'annonce'; compte = 1.8; son.jouer(200, 500, 0.5, 'sawtooth', 0.12); etat(); return; }
+  glisse = { de, a, q: 0 };
+  son.jouer(320, 240, 0.12);
+  partie.fini ? finPartie() : etat();
+}
+function finDuel() {
+  if (mode === 'duel') return retourSalon();
+  Plateau.resoudre(partie, combat.j.map(f => f.pv));
+  combat = null; effets.length = 0; phase = 'plateau'; message = ''; glisse = null;
+  preparerTour();
+  partie.fini ? finPartie() : etat();
+}
+function finPartie() {
+  const v = partie.gagnant;
+  if (v !== null) J[v].score++;
+  message = v === null ? 'Égalité !' : CAMPS[v] + ' gagne la partie !';
+  phase = 'victoire'; compte = 7; sel = null;
+  son.jouer(260, 1040, 1.2, 'triangle', 0.3);
   etat();
 }
 function retourSalon() {
-  phase = 'salon'; combat = null;
+  phase = 'salon'; combat = partie = sel = glisse = null;
   J.forEach(j => {
     j.pret = !!j.ordi;
-    if (j.ordi) { j.ordi = Jeu.creerOrdi(0.4); j.piece = pieceAuHasard(); }
+    if (j.ordi) { j.ordi = Jeu.creerOrdi(ADRESSE_ORDI); j.piece = pieceAuHasard(); }
   });
   etat();
 }
 function afficherSalon() {
   $('#salon').hidden = phase !== 'salon';
+  $('#mode').textContent = mode === 'partie' ? 'Partie complète' : 'Duel rapide';
   J.forEach((j, i) => {
-    const s = $('#c' + i), p = Jeu.PIECES[j.piece], la = occupe(j);
-    s.querySelector('.piece').textContent = la ? p.nom : '';
-    s.querySelector('.desc').textContent = la ? p.desc : 'Balayez le code avec votre cellulaire';
-    s.querySelector('.statut').textContent = (!la ? 'En attente' : j.jeton && !j.conn ? 'Déconnecté' : j.ordi ? 'Ordinateur' : j.pret ? 'Prêt !' : 'Choisit sa pièce…')
+    const s = $('#c' + i), p = Jeu.PIECES[j.piece], la = occupe(j), duel = mode === 'duel';
+    s.querySelector('.piece').textContent = !la ? '' : duel ? p.nom : 'Armée de 16 pièces';
+    s.querySelector('.desc').textContent = !la ? 'Balayez le code avec votre cellulaire' : duel ? p.desc : 'Chaque capture se règle en duel.';
+    s.querySelector('.statut').textContent = (!la ? 'En attente' : perdu(j) ? 'Déconnecté' : j.ordi ? 'Ordinateur' : j.pret ? 'Prêt !' : duel ? 'Choisit sa pièce…' : 'Se prépare…')
       + (j.score ? ` · ${j.score} victoire${j.score > 1 ? 's' : ''}` : '');
   });
-  $('#info').textContent = message || 'Au clavier : C pour jouer, O pour ajouter l\'ordinateur, P pour le plein écran';
+  $('#info').textContent = message || 'Au clavier : C pour jouer, O pour ajouter l\'ordinateur, M pour changer de mode, P pour le plein écran';
 }
 
-// ---------- Clavier (pour essayer sans cellulaire) ----------
+// ---------- Clavier et souris (pour essayer sans cellulaire) ----------
 const TOUCHES = [['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyF', 'KeyG'], ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyK', 'KeyL']];
 const bas = new Set();
 addEventListener('keydown', e => {
   if (e.repeat) return;
   son.ouvrir(); bas.add(e.code);
   if (e.code === 'KeyP') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-  if (e.code === 'Escape' && phase !== 'salon') return retourSalon();
-  if (phase === 'salon' && (e.code === 'KeyC' || e.code === 'KeyO')) {
+  if (e.code === 'Escape' && phase !== 'salon' && !document.fullscreenElement) { message = ''; return retourSalon(); }
+  if (phase === 'salon' && ['KeyC', 'KeyO', 'KeyM'].includes(e.code)) {
     const j = J.find(x => !occupe(x));
-    if (j && e.code === 'KeyC') j.clavier = true;
+    if (e.code === 'KeyM') changerMode(mode === 'partie' ? 'duel' : 'partie');
+    else if (j && e.code === 'KeyC') j.clavier = true;
     else if (j) ajouterOrdi(j);
     etat(); return verifierDepart();
   }
@@ -132,7 +197,8 @@ addEventListener('keydown', e => {
     const k = j.clavier ? TOUCHES[i].indexOf(e.code) : -1;
     if (k < 0) return;
     if (phase === 'salon') {
-      if (k < 2 && !j.pret) j.piece = j.piece === 'pion' ? 'cavalier' : 'pion';
+      const t = Object.keys(Jeu.PIECES);
+      if (k < 2 && !j.pret) j.piece = t[(t.indexOf(j.piece) + (k ? 1 : 5)) % 6];
       if (k === 4) j.pret = !j.pret;
       etat(); verifierDepart();
     } else if (k === 4) j.tA = 0.15;
@@ -141,7 +207,16 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => bas.delete(e.code));
 addEventListener('blur', () => bas.clear());
-addEventListener('pointerdown', () => son.ouvrir());
+addEventListener('pointerdown', e => {
+  son.ouvrir();
+  if (phase !== 'plateau' || pause || !J[partie.tour].clavier) return;
+  const d = toile.width / innerWidth;
+  const x = (e.clientX * d - (toile.width - Jeu.L * ech) / 2) / ech, y = (e.clientY * d - (toile.height - Jeu.H * ech) / 2) / ech;
+  const c = Math.floor((x - PX) / CASE), r = Math.floor((y - PY) / CASE), n = r * 8 + c;
+  if (c < 0 || c > 7 || r < 0 || r > 7) return;
+  if (sel !== null && Plateau.coups(partie, sel).includes(n)) jouerCoup(sel, n);
+  else sel = Plateau.coups(partie, n).length ? n : null;
+});
 
 function entree(j, i) {
   if (j.ordi) return j.ordi(combat, i);
@@ -177,41 +252,42 @@ function eclats(x, y, coul, n, force) {
     effets.push({ n: 'eclat', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: 4 + Math.random() * 7, coul, t: 0, d: 0.3 + Math.random() * 0.4 });
   }
 }
+const mot = (x, y, txt) => effets.push({ n: 'texte', x, y: y - 120, txt, coul: '#fff', t: 0, d: 0.9 });
 function traiter(ev) {
   const coul = COUL[ev.i];
   if (ev.n === 'coup') { effets.push({ ...ev, coul, t: 0, d: 0.16 }); son.jouer(500, 180, 0.09, 'sawtooth', 0.06); }
+  if (ev.n === 'tir') son.jouer(900, 300, 0.12, 'triangle', 0.12);
+  if (ev.n === 'eclat') eclats(ev.x, ev.y + 40, coul, 5, 180);
   if (ev.n === 'touche') {
-    eclats(ev.x, ev.y, coul, 16, 420);
-    effets.push({ n: 'texte', x: ev.x, y: ev.y - 100, txt: '-' + ev.degats, coul: '#fff', t: 0, d: 0.8 });
+    eclats(ev.x, ev.y, coul, 16, 420); mot(ev.x, ev.y, '-' + ev.degats);
     secousse = Math.max(secousse, ev.degats * 0.7); gel = 0.05;
     son.jouer(190, 50, 0.18, 'square', 0.16);
     envoyer(J[ev.i], { t: 'vibre', d: 80 });
   }
-  if (ev.n === 'parade') {
-    eclats(ev.x, ev.y, '#fff', 12, 350);
-    effets.push({ n: 'texte', x: ev.x, y: ev.y - 110, txt: 'Paré !', coul: '#fff', t: 0, d: 0.9 });
-    gel = 0.08; son.jouer(1200, 1800, 0.2);
+  if (ev.n === 'parade' || ev.n === 'bloque') {
+    eclats(ev.x, ev.y, '#fff', 12, 350); mot(ev.x, ev.y, ev.n === 'parade' ? 'Paré !' : 'Bloqué !');
+    gel = 0.06; son.jouer(1200, 1800, 0.2);
     envoyer(J[ev.i], { t: 'vibre', d: 30 });
   }
-  if (ev.n === 'pouvoir') {
-    son.jouer(260, ev.type === 'pion' ? 400 : 700, 0.2, 'sine');
-    envoyer(J[ev.i], { t: 'recharge', d: ev.d });
-  }
+  if (ev.n === 'pouvoir') { son.jouer(260, 600, 0.2, 'sine'); envoyer(J[ev.i], { t: 'recharge', d: ev.d }); }
+  if (ev.n === 'eclipse') { eclats(ev.x, ev.y, coul, 18, 300); eclats(ev.x1, ev.y1, CLAIR[ev.i], 18, 300); }
   if (ev.n === 'choc') {
     effets.push({ ...ev, coul, t: 0, d: 0.35 }); eclats(ev.x, ev.y, coul, 14, 380);
     secousse = Math.max(secousse, 10); son.jouer(120, 35, 0.35, 'sine', 0.4);
   }
   if (ev.n === 'fin') {
     const v = ev.gagnant;
-    if (v !== null) { J[v].score++; const p = combat.j[1 - v]; eclats(p.x, p.y, COUL[1 - v], 60, 700); }
+    combat.j.forEach((f, i) => { if (f.pv <= 0) eclats(f.x, f.y, COUL[i], 60, 700); });
+    if (v !== null && mode === 'duel') J[v].score++;
     message = v === null ? 'Égalité !' : CAMPS[v] + ' l\'emporte !';
     secousse = 18; son.jouer(300, 900, 0.6, 'triangle', 0.25);
-    phase = 'fin'; compte = 3.5; etat();
+    phase = 'fin'; compte = mode === 'duel' ? 3.5 : 2.2; etat();
   }
 }
 
-// ---------- Dessin ----------
+// ---------- Dessin de l'arène ----------
 const toile = $('#toile'), g = toile.getContext('2d');
+const CASE = 98, PX = (Jeu.L - 8 * CASE) / 2, PY = 34;
 let ech = 1;
 function dimension() {
   const d = Math.min(devicePixelRatio || 1, Math.max(1, 1920 / innerWidth)); // inutile de dépasser le 1080p
@@ -220,7 +296,7 @@ function dimension() {
 }
 addEventListener('resize', dimension);
 dimension();
-const ellipse = (x, y, rx, ry) => { g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 6.2832); };
+const ellipse = (...a) => Dessin.ellipse(g, ...a), texte = (...a) => Dessin.texte(g, ...a);
 
 function dessinerSol(t) {
   const { L, H, MARGE: M } = Jeu, nx = (L - 2 * M) / 20, ny = (H - 2 * M) / 10;
@@ -245,27 +321,15 @@ function dessinerPilier(p) {
   g.fillStyle = '#857a98'; g.fillRect(p.x - p.r, p.y - 80, p.r * 0.7, 80);
   g.fillStyle = '#a89dbb'; ellipse(p.x, p.y - 80, p.r, p.r * 0.7); g.fill();
 }
-
-// Chaque camp a sa couronne : flammes pour Braise, cristaux pour Givre
-function couronne(i, x, y, e, t) {
-  g.fillStyle = CLAIR[i];
-  for (let k = -1; k <= 1; k++) {
-    const h = (k ? 18 : 30) * e * (i ? 1 : 1 + 0.2 * Math.sin(t * 13 + k * 2)), bx = x + k * 11 * e;
-    g.beginPath(); g.moveTo(bx - 7 * e, y);
-    if (i) g.lineTo(bx + k * 4 * e, y - h);
-    else g.quadraticCurveTo(bx - 8 * e, y - h * 0.6, bx + Math.sin(t * 9 + k) * 4, y - h);
-    g.lineTo(bx + 7 * e, y); g.fill();
-  }
+function cercle(x, y, r, i) { // zone d'impact annoncée : l'adversaire peut s'écarter
+  g.strokeStyle = COUL[i]; g.lineWidth = 4; g.setLineDash([14, 10]); ellipse(x, y, r, r); g.stroke(); g.setLineDash([]);
 }
-function contour() { g.stroke(); g.fill(); }
 function dessinerPiece(f, i, t) {
   const p = Jeu.PIECES[f.type];
   const haut = f.saut ? Math.sin(f.saut.t * Math.PI) * 150 : Math.abs(Math.sin(f.marche * 11)) * 8;
   g.fillStyle = `rgba(0,0,0,${0.4 - haut * 0.0015})`; ellipse(f.x, f.y + 6, p.rayon * 1.15, p.rayon * 0.55); g.fill();
-  if (f.saut) { // cible au sol : l'adversaire peut s'écarter
-    g.strokeStyle = COUL[i]; g.lineWidth = 4; g.setLineDash([14, 10]);
-    ellipse(f.saut.x1, f.saut.y1, p.chocRayon, p.chocRayon); g.stroke(); g.setLineDash([]);
-  }
+  if (f.saut) cercle(f.saut.x1, f.saut.y1, p.chocRayon, i);
+  if (f.charge > 0) cercle(f.x, f.y, p.ondeRayon, i);
   g.fillStyle = COUL[i]; g.save(); g.translate(f.x, f.y); g.rotate(Math.atan2(f.dy, f.dx));
   g.beginPath(); g.moveTo(p.rayon + 24, 0); g.lineTo(p.rayon + 9, -9); g.lineTo(p.rayon + 9, 9); g.fill(); g.restore();
 
@@ -273,25 +337,19 @@ function dessinerPiece(f, i, t) {
   if (f.prep > 0) g.translate(-f.dx * 14, -f.dy * 10); // recul avant de frapper
   g.scale(f.dx < 0 ? -1 : 1, 1);
   g.rotate(f.etourdi ? Math.sin(t * 25) * 0.15 : f.prep > 0 ? -0.2 : 0);
-  g.lineWidth = 5; g.strokeStyle = ENCRE; g.lineJoin = 'round';
-  const corps = f.prep > 0 ? CLAIR[i] : COUL[i];
-  g.fillStyle = SOMBRE[i]; ellipse(0, -4, p.rayon, p.rayon * 0.45); contour();
-  g.fillStyle = corps;
-  if (f.type === 'pion') {
-    g.beginPath(); g.moveTo(-23, -8); g.quadraticCurveTo(-8, -30, -11, -50); g.lineTo(11, -50);
-    g.quadraticCurveTo(8, -30, 23, -8); g.closePath(); contour();
-    couronne(i, 0, -84, 0.8, t);
-    g.fillStyle = corps; ellipse(0, -68, 21, 21); contour();
-    g.fillStyle = ENCRE; ellipse(5, -70, 3, 5); g.fill(); ellipse(14, -70, 3, 5); g.fill();
-  } else {
-    couronne(i, -8, -98, 1, t);
-    g.fillStyle = corps;
-    g.beginPath(); g.moveTo(-29, -8); g.quadraticCurveTo(-34, -60, -16, -92); g.lineTo(-8, -112); g.lineTo(2, -98);
-    g.quadraticCurveTo(26, -92, 46, -66); g.lineTo(38, -50); g.lineTo(12, -56); g.quadraticCurveTo(12, -32, 29, -8); g.closePath(); contour();
-    g.fillStyle = ENCRE; ellipse(14, -80, 4, 6); g.fill();
-  }
+  Dessin.figure(g, f.type, i, t, f.prep > 0 || f.charge > 0);
   g.restore();
-  if (f.garde > 0) { g.strokeStyle = '#fff'; g.lineWidth = 6; g.fillStyle = 'rgba(255,255,255,.2)'; ellipse(f.x, f.y - 42, 58, 62); contour(); }
+  if (f.garde > 0 || f.rempart > 0) {
+    const r = f.rempart > 0 ? 80 : 60;
+    g.strokeStyle = f.rempart > 0 ? CLAIR[i] : '#fff'; g.lineWidth = f.rempart > 0 ? 10 : 6; g.fillStyle = 'rgba(255,255,255,.2)';
+    ellipse(f.x, f.y - 46, r, r); Dessin.contour(g);
+  }
+}
+function dessinerTir(b) {
+  const v = Math.hypot(b.vx, b.vy);
+  g.strokeStyle = COUL[b.i]; g.lineWidth = b.r * 1.2; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(b.x - b.vx / v * 34, b.y - 28 - b.vy / v * 34); g.lineTo(b.x, b.y - 28); g.stroke(); g.lineCap = 'butt';
+  g.fillStyle = CLAIR[b.i]; ellipse(b.x, b.y - 28, b.r, b.r); g.fill();
 }
 function dessinerEffets(dt) {
   for (let k = effets.length - 1; k >= 0; k--) {
@@ -311,11 +369,6 @@ function dessinerEffets(dt) {
     g.globalAlpha = 1;
   }
 }
-function texte(s, x, y, taille, coul = '#fff', cote = 'center') {
-  g.font = `bold ${taille}px ${POLICE}`; g.textAlign = cote;
-  g.lineWidth = taille / 7; g.strokeStyle = ENCRE; g.lineJoin = 'round';
-  g.strokeText(s, x, y); g.fillStyle = coul; g.fillText(s, x, y);
-}
 function dessinerBarres() {
   combat.j.forEach((f, i) => {
     const p = Jeu.PIECES[f.type], l = 600, x = i ? Jeu.L - 70 - l : 70, v = l * Math.max(0, f.pv) / p.pv;
@@ -326,15 +379,67 @@ function dessinerBarres() {
   const reste = Math.ceil(Jeu.MORT_SUBITE - combat.t);
   texte(reste > 0 ? reste : '!', Jeu.L / 2, 46, 50, reste > 0 ? '#fff' : '#ff9be6');
 }
+function dessinerArene(dt, t) {
+  dessinerSol(combat.t);
+  for (const q of combat.bombes) {
+    cercle(q.x, q.y, q.r, q.i);
+    g.fillStyle = CLAIR[q.i]; ellipse(q.x, q.y, 16 + 8 * Math.sin(t * 30), 16 + 8 * Math.sin(t * 30)); g.fill();
+  }
+  const objets = Jeu.PILIERS.map(p => [p.y, () => dessinerPilier(p)]);
+  combat.j.forEach((f, i) => { if (f.pv > 0) objets.push([f.y, () => dessinerPiece(f, i, t)]); });
+  combat.tirs.forEach(b => objets.push([b.y, () => dessinerTir(b)]));
+  objets.sort((a, b) => a[0] - b[0]).forEach(o => o[1]());
+  dessinerEffets(pause ? 0 : dt);
+  dessinerBarres();
+}
+
+// ---------- Dessin de l'échiquier ----------
+function dessinerEchiquier(t) {
+  Dessin.plateau(g, PX, PY, CASE, partie, { t, sel, coups: sel === null ? [] : Plateau.coups(partie, sel), glisse,
+    duel: phase === 'annonce' ? partie.dernier : null });
+  [0, 1].forEach(i => {
+    const x = i ? Jeu.L - 190 : 190, actif = phase === 'plateau' && partie.tour === i;
+    texte(CAMPS[i], x, 100, 60, COUL[i]);
+    if (actif) texte(J[i].ordi ? 'Réfléchit…' : 'À vous de jouer', x, 152, 34);
+    if (actif) { g.fillStyle = COUL[i]; g.fillRect(x - 130, 172, 260, 6); }
+    partie.pris[i].forEach((type, k) => { // pièces perdues par ce camp
+      g.save(); g.globalAlpha = 0.75; g.translate(x - 120 + (k % 4) * 80, 290 + (k >> 2) * 90); g.scale(0.55, 0.55);
+      Dessin.figure(g, type, i, 0); g.restore();
+    });
+    if (partie.pris[i].length) texte('Pertes', x, 215, 26, '#cfc4de');
+  });
+  const s = sel !== null && partie.cases[sel], nuit = Plateau.niveau(partie.n);
+  const info = s ? `${Jeu.PIECES[s.type].nom} : ${Math.ceil(s.pv)} / ${Plateau.max(s.type)} points de vie`
+    : nuit ? 'Crépuscule : les cases roses blessent, plus rien ne guérit'
+      : partie.n >= 70 ? `Crépuscule dans ${80 - partie.n} tours` : `Tour ${partie.n + 1}`;
+  texte(info, Jeu.L / 2, 878, 28, nuit && !s ? '#ff9be6' : '#fff');
+  if (phase === 'annonce') {
+    const { de, a } = partie.dernier;
+    texte('Duel !', Jeu.L / 2, 420, 170);
+    texte(`${Jeu.PIECES[partie.cases[de].type].nom} attaque ${Jeu.PIECES[partie.cases[a].type].nom}`, Jeu.L / 2, 500, 54);
+  }
+  if (phase === 'victoire') texte(message, Jeu.L / 2, 460, 110, partie.gagnant === null ? '#fff' : COUL[partie.gagnant]);
+}
 
 // ---------- Boucle ----------
 let avant = performance.now(), cumul = 0;
 function simuler(dt) {
-  if (phase === 'compte') {
+  if (glisse && (glisse.q = Math.min(1, glisse.q + dt / 0.3)) === 1) glisse = null;
+  if (phase === 'plateau') {
+    if (!J[partie.tour].ordi || (pense -= dt) > 0) return;
+    const m = Plateau.choisir(partie);
+    if (m) jouerCoup(m.de, m.a);
+  } else if (phase === 'annonce') {
+    if ((compte -= dt) > 0) return;
+    const { de, a } = partie.dernier, f = [partie.cases[de], partie.cases[a]].sort((x, y) => x.i - y.i);
+    lancerDuel(f[0].type, f[1].type, f[0].pv, f[1].pv); etat();
+  } else if (phase === 'compte') {
     if ((compte -= dt) > 0) return;
     phase = 'combat'; cumul = 0; J.forEach(j => { j.tA = j.tP = 0; });
     etat(); son.jouer(600, 900, 0.3);
   } else if (phase === 'fin') {
+    if ((compte -= dt) <= 0) finDuel();
+  } else if (phase === 'victoire') {
     if ((compte -= dt) <= 0) retourSalon();
   } else if (gel > 0) gel -= dt; // bref arrêt sur image à l'impact
   else {
@@ -352,28 +457,26 @@ function image(ms) {
   const dt = Jeu.borne((ms - avant) / 1000, 0, 0.1);
   avant = ms;
   for (const j of J) if (j.conn && performance.now() - j.vu > 3000) { const c = j.conn; j.conn = null; c.close(); etat(); }
-  const absent = J.findIndex(j => j.jeton && !j.conn);
-  pause = phase !== 'salon' && absent >= 0;
+  const absent = J.findIndex(perdu);
+  pause = phase !== 'salon' && phase !== 'victoire' && absent >= 0;
+  if ($('#reprise').hidden === pause) $('#reprise').hidden = !pause;
   if (!pause && phase !== 'salon') simuler(dt);
 
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#14101c'; g.fillRect(0, 0, toile.width, toile.height);
   secousse *= Math.exp(-9 * dt);
   const sx = (Math.random() - 0.5) * secousse * 2, sy = (Math.random() - 0.5) * secousse * 2;
   g.setTransform(ech, 0, 0, ech, (toile.width - Jeu.L * ech) / 2 + sx * ech, (toile.height - Jeu.H * ech) / 2 + sy * ech);
-  dessinerSol(combat ? combat.t : 0);
-  if (!combat) return Jeu.PILIERS.forEach(dessinerPilier);
-  const objets = Jeu.PILIERS.map(p => [p.y, () => dessinerPilier(p)]);
-  combat.j.forEach((f, i) => { if (f.pv > 0) objets.push([f.y, () => dessinerPiece(f, i, ms / 1000)]); });
-  objets.sort((a, b) => a[0] - b[0]).forEach(o => o[1]());
-  dessinerEffets(pause ? 0 : dt);
-  dessinerBarres();
+  if (combat) dessinerArene(dt, ms / 1000);
+  else if (partie) dessinerEchiquier(ms / 1000);
+  else { dessinerSol(0); Jeu.PILIERS.forEach(dessinerPilier); }
   if (pause) {
-    texte('Pause', 800, 420, 120);
-    texte(`${CAMPS[absent]} est déconnecté. Rouvrez le cellulaire (Échap : abandonner)`, 800, 500, 38);
+    texte('Pause', 800, 180, 110);
+    texte(`${CAMPS[absent]} est déconnecté. Rouvrez le cellulaire ou balayez le code (Échap : abandonner)`, 800, 245, 34);
   } else if (phase === 'compte') texte(Math.ceil(compte), 800, 500, 200);
   else if (phase === 'fin') texte(message, 800, 480, 120, combat.gagnant === null ? '#fff' : COUL[combat.gagnant]);
 }
 
+restaurer();
 afficherSalon();
 heberger();
 requestAnimationFrame(image);
